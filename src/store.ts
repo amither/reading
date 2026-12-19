@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import type { Checkin, Meta, Settings, TaskId } from './types'
 import { toDateStr } from './core/date'
 import { canCheckin } from './core/checkin'
+import { countWords } from './core/wordCount'
 import * as repo from './storage/repo'
 import { generateQuiz } from './services/deepseek'
 
@@ -80,9 +81,11 @@ export async function runQuiz(taskId: TaskId, date: string, live: { finish(): Pr
   state.quizJobs[key] = 'running'
   try {
     const transcript = await live.finish()
+    // 识别完先写回文字和字数：后面出题即使失败，字数也已经有了
+    const wordCount = countWords(transcript, taskId)
+    await patchCheckin(taskId, date, { transcript, wordCount: wordCount || undefined })
     const questions = await generateQuiz(transcript, taskId, state.apiKey, undefined, state.settings.grade)
     await patchCheckin(taskId, date, {
-      transcript,
       quiz: questions.length ? { questions, picks: questions.map(() => null) } : undefined,
     })
     state.quizJobs[key] = questions.length ? 'done' : 'none'

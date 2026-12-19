@@ -8,6 +8,7 @@ export interface Checkin {
   durationSec: number
   audioId: string
   transcript?: string // 语音识别出的全文
+  wordCount?: number // 识别文字的字数（语文按字、英语按词），0 不保存
   quiz?: QuizData
 }
 

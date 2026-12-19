@@ -8,6 +8,7 @@ import Avatar from '../components/Avatar.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
 import QuizReview from '../components/QuizReview.vue'
 import { quizScore } from '../core/quiz'
+import { formatCount, readingSpeed, unitOf, wordCountOf } from '../core/wordCount'
 import type { TaskId } from '../types'
 
 const route = useRoute()
@@ -20,6 +21,9 @@ const streak = computed(() => streakDays(state.checkins, taskId, state.today))
 const name = computed(() => state.settings.name || '我')
 const klass = computed(() => state.settings.grade + state.settings.className)
 const score = computed(() => quizScore(checkin.value?.quiz))
+const unit = unitOf(taskId)
+const words = computed(() => (checkin.value ? wordCountOf(checkin.value) : null))
+const speed = computed(() => (words.value === null || !checkin.value ? null : readingSpeed(words.value, checkin.value.durationSec, unit)))
 const when = computed(() => {
   if (!checkin.value) return ''
   const d = new Date(checkin.value.submittedAt)
@@ -49,6 +53,9 @@ onMounted(async () => {
       <div class="audio">
         <AudioPlayer v-if="blob" :blob="blob" :duration-sec="checkin.durationSec" />
         <p v-else class="muted">录音不存在或已丢失</p>
+        <p v-if="words !== null" class="words">
+          <strong>{{ formatCount(words, unit) }}</strong><span v-if="speed"> · {{ speed }}</span>
+        </p>
       </div>
       <template v-if="checkin.quiz">
         <div class="quiz-sum">
@@ -70,6 +77,8 @@ onMounted(async () => {
 .streak { color: #43c7a8; font-size: 15px; }
 .time { text-align: right; }
 .audio { margin: 16px 0 0 64px; }
+.words { margin: 10px 0 0; font-size: 17px; color: #666; }
+.words strong { color: #e08a00; }
 .quiz-sum { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 0 0 64px; padding: 12px 14px; border-radius: 12px; background: #fff8e6; font-size: 17px; }
 .quiz-sum a { color: #3a7bd5; text-decoration: none; font-weight: 600; white-space: nowrap; }
 .quiz-review { margin-top: 12px; }

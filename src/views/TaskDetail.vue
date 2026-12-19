@@ -5,6 +5,7 @@ import { state } from '../store'
 import { MAKEUP_LIMIT, canCheckin, dayStatus, makeupUsed, streakDays } from '../core/checkin'
 import { periodOf, elapsedDays } from '../core/period'
 import { shortDate } from '../core/date'
+import { formatCount, periodWords, unitOf, wordCountOf } from '../core/wordCount'
 import type { TaskId } from '../types'
 
 const route = useRoute()
@@ -16,6 +17,13 @@ const streak = computed(() => streakDays(state.checkins, taskId, state.today))
 const left = computed(() => MAKEUP_LIMIT - makeupUsed(state.checkins, taskId, state.today))
 const expanded = ref(false)
 const selected = ref(state.today)
+const unit = unitOf(taskId)
+const weekWords = computed(() => periodWords(state.checkins, taskId, state.today))
+const wordsByDate = computed(() => {
+  const map: Record<string, number | null> = {}
+  for (const c of state.checkins) if (c.taskId === taskId) map[c.date] = wordCountOf(c)
+  return map
+})
 
 const cells = computed(() => days.value.map((d) => ({ date: d, status: dayStatus(state.checkins, taskId, d, state.today) })))
 const verdict = computed(() => canCheckin(state.checkins, taskId, selected.value, state.today))
@@ -43,7 +51,10 @@ function go() {
     <div class="card">
       <div class="title">
         <strong>{{ text.title }}</strong>
-        <span class="badge blue">已进行{{ elapsedDays(state.today) }}/7天</span>
+        <span class="badges">
+          <span v-if="weekWords !== null" class="badge amber">本周{{ formatCount(weekWords, unit) }}</span>
+          <span class="badge blue">已进行{{ elapsedDays(state.today) }}/7天</span>
+        </span>
       </div>
       <div class="muted author">{{ text.author }}</div>
       <p class="desc" :class="{ clamp: !expanded }">{{ text.desc }}</p>
@@ -63,6 +74,7 @@ function go() {
           <div class="tick">✔</div>
           <div class="d">{{ shortDate(c.date).replace(/^0/, '').replace('-0', '-') }}</div>
           <div class="hint">{{ c.status === 'done' ? '查看详情>' : c.status === 'missed' ? '可补卡' : c.status === 'today' ? '今天' : '' }}</div>
+          <div v-if="c.status === 'done' && wordsByDate[c.date]" class="wc">{{ wordsByDate[c.date] }}{{ unit === 'char' ? '字' : '词' }}</div>
         </div>
       </div>
     </div>
@@ -77,6 +89,7 @@ function go() {
 .card { margin-bottom: 10px; }
 .title { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .title strong { font-size: 22px; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .author { margin: 6px 0; }
 .desc { margin: 0; line-height: 1.7; font-size: 17px; }
 .desc.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -92,6 +105,8 @@ function go() {
 .cell .d { font-size: 22px; }
 @media (min-width: 700px) { .grid { grid-template-columns: repeat(7, 1fr); } .cell .tick { font-size: 38px; } .cell .d { font-size: 24px; } .cell .hint { font-size: 14px; } .title strong { font-size: 28px; } .desc { font-size: 20px; } }
 .cell .hint { font-size: 12px; color: #3a7bd5; min-height: 16px; }
+.cell .wc { font-size: 12px; color: #e08a00; min-height: 16px; }
+@media (min-width: 700px) { .cell .wc { font-size: 14px; } }
 .cell.sel { border-color: #43B581; background: #f0fbf5; }
 .cell.future { opacity: .5; }
 </style>

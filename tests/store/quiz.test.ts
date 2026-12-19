@@ -51,6 +51,23 @@ describe('runQuiz', () => {
     expect(state.checkins[0].quiz).toBeUndefined()
     expect(state.quizJobs[jobKey('chinese', '2026-11-23')]).toBe('none')
   })
+  it('keeps the transcript and word count even when quiz generation fails', async () => {
+    stubChat('', 500)
+    await runQuiz('chinese', '2026-11-23', { finish: async () => LONG })
+    const c = state.checkins[0]
+    expect(c.transcript).toBe(LONG)
+    expect(c.wordCount).toBe(LONG.length)
+    expect(c.quiz).toBeUndefined()
+  })
+  it('stores the word count as soon as recognition finishes, before the quiz is ready', async () => {
+    let release!: (t: string) => void
+    stubChat(quizJson)
+    const p = runQuiz('chinese', '2026-11-23', { finish: () => new Promise<string>((r) => (release = r)) })
+    release(LONG)
+    await vi.waitFor(() => expect(state.checkins[0].transcript).toBe(LONG))
+    expect(state.checkins[0].wordCount).toBe(LONG.length)
+    await p
+  })
   it('is running while recognition is still finishing', async () => {
     stubChat(quizJson)
     let release!: (t: string) => void

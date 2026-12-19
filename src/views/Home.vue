@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { state } from '../store'
 import { TASK_IDS, dayStatus, streakDays } from '../core/checkin'
 import { elapsedDays } from '../core/period'
+import { formatCount, periodWords, unitOf } from '../core/wordCount'
 
 // 每成功打卡一次（含补卡）累计一颗星，由打卡记录数得出
 const stars = computed(() => state.checkins.length)
@@ -14,6 +15,8 @@ const cards = computed(() =>
     elapsed: elapsedDays(state.today),
     days: streakDays(state.checkins, id, state.today),
     done: dayStatus(state.checkins, id, state.today, state.today) === 'done',
+    weekWords: periodWords(state.checkins, id, state.today),
+    unit: unitOf(id),
   })),
 )
 </script>
@@ -34,6 +37,7 @@ const cards = computed(() =>
       </div>
       <div class="row sub">
         <span class="badge green">本周已坚持{{ c.days }}天</span>
+        <span v-if="c.weekWords !== null" class="words">本周{{ formatCount(c.weekWords, c.unit) }}</span>
         <span :class="c.done ? 'ok' : 'todo'">{{ c.done ? '今日已打卡 ✓' : '今日未打卡' }}</span>
       </div>
     </router-link></div>
@@ -48,6 +52,7 @@ const cards = computed(() =>
 .ico { font-size: 38px; }
 .sub { margin-top: 18px; }
 .ok { color: #43B581; font-size: 20px; }
+.words { color: #e08a00; font-size: 18px; font-weight: 600; }
 .todo { color: #e5534b; font-size: 20px; }
 .app-title { font-size: 26px; }
 .stars { display: flex; align-items: center; gap: 6px; padding: 4px 16px 4px 12px; border-radius: 24px; background: #fff4cc; font-size: 28px; line-height: 1; min-width: 52px; height: 52px; }
@@ -65,5 +70,6 @@ const cards = computed(() =>
   .task .badge { font-size: 22px; padding: 6px 18px; }
   .sub { margin-top: 0; }
   .ok, .todo { font-size: 28px; font-weight: 600; }
+  .words { font-size: 24px; }
 }
 </style>
