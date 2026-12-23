@@ -7,6 +7,20 @@ const MODEL = 'deepseek-flash'
 type Fetch = typeof fetch
 type Message = { role: 'system' | 'user'; content: string }
 
+/** 单次请求超时：网络卡住时不要一直等下去 */
+export const ASR_TIMEOUT_MS = 45_000
+export const CHAT_TIMEOUT_MS = 60_000
+
+async function fetchWithTimeout(f: Fetch, url: string, init: RequestInit, ms: number): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ms)
+  try {
+    return await f(url, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message)
@@ -14,14 +28,14 @@ export class ApiError extends Error {
 }
 
 /** 语音识别：整段 16-bit PCM WAV（不超过 120 秒） */
-export async function transcribeWav(wav: Uint8Array, key: string, f: Fetch = fetch): Promise<string> {
+export async function transcribeWav(wav: Uint8Array, key: string, f: Fetch = fetch, timeoutMs = ASR_TIMEOUT_MS): Promise<string> {
   const form = new FormData()
   form.append('file', new Blob([wav as BlobPart], { type: 'audio/wav' }), 'segment.wav')
-  const res = await f(`${BASE}/v1/tools/asr`, {
+  const res = await fetchWithTimeout(f, `${BASE}/v1/tools/asr`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}` },
     body: form,
-  })
+  }, timeoutMs)
   if (!res.ok) throw new ApiError(res.status, `ASR ${res.status}`)
   const data = await res.json()
   return typeof data?.text === 'string' ? data.text : ''
@@ -29,7 +43,7 @@ export async function transcribeWav(wav: Uint8Array, key: string, f: Fetch = fet
 
 /** 对话（JSON 输出，关闭思考以降低延迟） */
 export async function chatJson(messages: Message[], key: string, f: Fetch = fetch, maxTokens = 1500): Promise<string> {
-  const res = await f(`${BASE}/chat/completions`, {
+  const res = await fetchWithTimeout(f, `${BASE}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -40,7 +54,7 @@ export async function chatJson(messages: Message[], key: string, f: Fetch = fetc
       temperature: 0.7,
       max_tokens: maxTokens,
     }),
-  })
+  }, CHAT_TIMEOUT_MS)
   if (!res.ok) throw new ApiError(res.status, `Chat ${res.status}`)
   const data = await res.json()
   return data?.choices?.[0]?.message?.content ?? ''

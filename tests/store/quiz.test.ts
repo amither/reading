@@ -101,3 +101,68 @@ describe('answerQuiz', () => {
     expect(state.checkins[0].quiz?.picks).toEqual([1])
   })
 })
+
+describe('recognition fallback', () => {
+  const pcm = (sec: number) => new Float32Array(sec * 16000).fill(0.3)
+  let asrCalls: number
+  beforeEach(() => {
+    asrCalls = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/v1/tools/asr')) {
+        asrCalls++
+        return new Response(JSON.stringify({ text: LONG }))
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: quizJson } }] }))
+    })
+  })
+
+  it('transcribes the saved recording when live recognition got too little audio', async () => {
+    const decode = vi.fn(async () => pcm(10))
+    await runQuiz('chinese', '2026-11-23', { finish: async () => '', stats: { pcmSec: 2, failed: 0 } }, decode)
+    const c = state.checkins[0]
+    expect(decode).toHaveBeenCalledOnce()
+    expect(c.transcript).toBe(LONG)
+    expect(c.wordCount).toBe(LONG.length)
+    expect(c.quiz?.questions).toHaveLength(1)
+  })
+
+  it('transcribes the saved recording when there was no live recognition at all', async () => {
+    await runQuiz('chinese', '2026-11-23', null, async () => pcm(10))
+    expect(state.checkins[0].transcript).toBe(LONG)
+    expect(state.quizJobs[jobKey('chinese', '2026-11-23')]).toBe('done')
+  })
+
+  it('does not touch the recording when live recognition was complete', async () => {
+    const decode = vi.fn(async () => pcm(10))
+    await runQuiz('chinese', '2026-11-23', { finish: async () => LONG, stats: { pcmSec: 30, failed: 0 } }, decode)
+    expect(decode).not.toHaveBeenCalled()
+    expect(asrCalls).toBe(0)
+  })
+
+  it('falls back when a live segment failed', async () => {
+    const decode = vi.fn(async () => pcm(10))
+    await runQuiz('chinese', '2026-11-23', { finish: async () => '半句', stats: { pcmSec: 30, failed: 1 } }, decode)
+    expect(decode).toHaveBeenCalledOnce()
+    expect(state.checkins[0].transcript).toBe(LONG)
+  })
+
+  it('reuses the saved transcript on retry instead of recognising again', async () => {
+    await runQuiz('chinese', '2026-11-23', { finish: async () => LONG, stats: { pcmSec: 30, failed: 0 } })
+    const decode = vi.fn(async () => pcm(10))
+    await runQuiz('chinese', '2026-11-23', null, decode)
+    expect(decode).not.toHaveBeenCalled()
+    expect(asrCalls).toBe(0)
+    expect(state.checkins[0].quiz?.questions).toHaveLength(1)
+  })
+
+  it('keeps a note of why recognition came back empty', async () => {
+    await runQuiz('chinese', '2026-11-23', { finish: async () => '', stats: { pcmSec: 0, failed: 0 } }, async () => {
+      throw new Error('bad audio')
+    })
+    const c = state.checkins[0]
+    expect(c.transcript).toBe('')
+    expect(c.asrNote).toContain('0/30')
+    expect(c.asrNote).toContain('bad audio')
+    expect(state.quizJobs[jobKey('chinese', '2026-11-23')]).toBe('none')
+  })
+})

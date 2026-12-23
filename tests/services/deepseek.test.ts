@@ -23,6 +23,11 @@ describe('transcribeWav', () => {
     const f = (async () => json({}, 401)) as unknown as typeof fetch
     await expect(transcribeWav(new Uint8Array(1), 'k', f)).rejects.toMatchObject({ status: 401 })
   })
+  it('gives up on a request that hangs instead of waiting forever', async () => {
+    const f = ((_u: string, init: RequestInit) =>
+      new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new Error('aborted'))))) as unknown as typeof fetch
+    await expect(transcribeWav(new Uint8Array(1), 'k', f, 20)).rejects.toThrow()
+  })
 })
 
 describe('generateQuiz', () => {

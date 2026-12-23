@@ -26,6 +26,10 @@ let live: LiveAsr | null = null
 const recorder = new Recorder()
 recorder.onTick = (s) => (sec.value = s)
 recorder.onAutoStop = () => stop()
+recorder.onInterrupted = () => {
+  error.value = '录音被系统中断了（可能是来电或其他应用占用了麦克风），已保留中断前的部分。可以提交，也可以重录。'
+  void stop()
+}
 // 录音时屏幕是否已保持常亮；null 表示还没开始录音
 const awake = ref<boolean | null>(null)
 recorder.onAwakeChange = (on) => (awake.value = on)
@@ -42,7 +46,11 @@ watch(showRemind, (on) => {
   if (on) chime.play()
 })
 
+let starting = false
 async function start() {
+  // 防止连点：上一次还在申请麦克风时不再重复开始
+  if (starting || phase.value !== 'idle') return
+  starting = true
   chime.prime() // 要在点击的同步流程里，iOS 才允许之后播放声音
   error.value = ''
   try {
@@ -55,6 +63,8 @@ async function start() {
     error.value = e?.name === 'NotAllowedError'
       ? '没有麦克风权限。请到 系统「设置」→「Safari/本应用」→「麦克风」中允许后重试。'
       : '无法开始录音：' + (e?.message ?? e)
+  } finally {
+    starting = false
   }
 }
 function togglePause() {
@@ -79,7 +89,8 @@ async function submit() {
   try {
     await submitCheckin(taskId, date, result.value)
     submitted = true
-    if (live) {
+    // 有密钥就出题：实时识别缺失或不完整时，会改用刚保存的录音文件识别
+    if (state.apiKey) {
       void runQuiz(taskId, date, live)
       router.replace(`/task/${taskId}/quiz/${date}`)
     } else {

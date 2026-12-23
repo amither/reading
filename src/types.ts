@@ -9,6 +9,7 @@ export interface Checkin {
   audioId: string
   transcript?: string // 语音识别出的全文
   wordCount?: number // 识别文字的字数（语文按字、英语按词），0 不保存
+  asrNote?: string // 识别过程说明（收到多少音频、哪步失败），用于排查没出题的原因
   quiz?: QuizData
 }
 

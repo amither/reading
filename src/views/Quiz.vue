@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { answerQuiz, jobKey, state } from '../store'
+import { answerQuiz, jobKey, runQuiz, state } from '../store'
 import { quizScore } from '../core/quiz'
 import QuizReview from '../components/QuizReview.vue'
 import type { TaskId } from '../types'
@@ -39,6 +39,9 @@ function choose(i: number) {
 }
 function next() {
   cur.value += 1
+}
+function retry() {
+  void runQuiz(taskId, date, null)
 }
 function leave() {
   router.replace(`/task/${taskId}`)
@@ -84,6 +87,8 @@ function leave() {
 
     <div v-else class="card center">
       <h2>这次没有题目</h2>
+      <p v-if="checkin?.asrNote" class="muted">{{ checkin.asrNote }}</p>
+      <button v-if="state.apiKey && checkin" class="btn small" @click="retry">重新识别并出题</button>
     </div>
 
     <div class="bottom-bar">

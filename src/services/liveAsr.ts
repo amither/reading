@@ -27,6 +27,8 @@ export class LiveAsr {
   private chain: Promise<void> = Promise.resolve()
   private index = 0
   private cancelled = false
+  private samples = 0
+  private failedCount = 0
 
   constructor(
     private readonly key: string,
@@ -34,7 +36,13 @@ export class LiveAsr {
     private readonly retryDelayMs = 800,
   ) {}
 
+  /** 收到了多少秒音频、多少段识别失败：用来判断实时识别是否完整 */
+  get stats() {
+    return { pcmSec: Math.round(this.samples / RATE), failed: this.failedCount }
+  }
+
   push(pcm: Float32Array) {
+    this.samples += pcm.length
     for (const s of this.seg.push(pcm)) this.enqueue(s)
   }
 
@@ -61,6 +69,7 @@ export class LiveAsr {
         this.texts[i] = await withRetry(() => transcribeWav(wav, this.key, this.f), this.retryDelayMs)
       } catch {
         this.texts[i] = ''
+        this.failedCount++
       }
     })
   }

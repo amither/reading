@@ -31,6 +31,7 @@ export class PcmTap {
   private readonly ctx: AudioContext
   private node: AudioWorkletNode | null = null
   private source: MediaStreamAudioSourceNode | null = null
+  private stopped = false
 
   /** 必须在用户点击的同步流程里创建：iOS 要求在手势里 resume */
   constructor() {
@@ -60,6 +61,14 @@ export class PcmTap {
     this.source.connect(this.node)
     this.node.connect(mute)
     mute.connect(this.ctx.destination)
+    // iOS 锁屏、来电、切后台时会挂起音频上下文，回来后要手动恢复，否则后面的音频收不到
+    this.ctx.onstatechange = () => this.wake()
+    document.addEventListener('visibilitychange', this.wake)
+  }
+
+  private wake = () => {
+    if (this.stopped || this.ctx.state === 'running' || this.ctx.state === 'closed') return
+    void this.ctx.resume().catch(() => {})
   }
 
   pause() {
@@ -71,6 +80,9 @@ export class PcmTap {
   }
 
   stop() {
+    this.stopped = true
+    this.ctx.onstatechange = null
+    document.removeEventListener('visibilitychange', this.wake)
     if (this.node) this.node.port.onmessage = null
     try {
       this.source?.disconnect()

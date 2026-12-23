@@ -36,6 +36,8 @@ export class Recorder {
   onPcm: ((pcm: Float32Array) => void) | null = null
   /** PCM 旁路启动失败（如浏览器不支持）时回调，录音本身不受影响 */
   onPcmUnavailable: () => void = () => {}
+  /** 系统中途停掉了录音（如来电、被其他应用占用麦克风） */
+  onInterrupted: () => void = () => {}
 
   /** 屏幕常亮状态变化（录音期间） */
   set onAwakeChange(f: (active: boolean) => void) {
@@ -46,7 +48,8 @@ export class Recorder {
     // AudioContext 必须在任何 await 之前创建，才算在点击手势里
     const tap = this.onPcm ? new PcmTap() : null
     // 常亮锁也尽早在点击流程里申请；切到后台被释放后会自动重新申请
-    const awake = this.wakeLock.acquire()
+    // 不等它完成：个别浏览器的申请可能迟迟不返回，不能因此卡住录音
+    void this.wakeLock.acquire()
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (e) {
@@ -59,6 +62,8 @@ export class Recorder {
     this.chunks = []
     this.accumulatedMs = 0
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data)
+    // 正常结束时 stop() 会替换这个回调；在这之前触发说明录音被系统停掉了
+    this.rec.onstop = () => this.onInterrupted()
     this.rec.start(1000)
     this.segmentStart = Date.now()
     this.startTick()
@@ -71,7 +76,6 @@ export class Recorder {
         this.onPcmUnavailable()
       }
     }
-    await awake
   }
 
   pause() {
@@ -94,12 +98,23 @@ export class Recorder {
     if (!paused) this.accumulatedMs += Date.now() - this.segmentStart
     this.stopTick()
     return new Promise((resolve) => {
-      rec.onstop = () => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
         const mimeType = rec.mimeType || pickMimeType() || 'audio/mp4'
         resolve({ blob: new Blob(this.chunks, { type: mimeType }), mimeType, durationSec: Math.round(this.accumulatedMs / 1000) })
         this.release()
       }
-      rec.stop()
+      rec.onstop = finish
+      if (rec.state === 'inactive') {
+        // 已经被系统停掉，不会再有 stop 事件
+        finish()
+      } else {
+        rec.stop()
+        // 保险：个别情况下 stop 事件不来，也不能让页面一直卡着
+        setTimeout(finish, 3000)
+      }
     })
   }
 

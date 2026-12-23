@@ -49,4 +49,12 @@ describe('LiveAsr', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(calls).toBe(0)
   })
+  it('reports how much audio arrived and how many segments failed', async () => {
+    let calls = 0
+    const f = (async () => (++calls === 1 ? json({}, 401) : json({ text: 'ok' }))) as unknown as typeof fetch
+    const live = new LiveAsr('k', f, 0)
+    pushSeconds(live, 70)
+    await live.finish()
+    expect(live.stats).toEqual({ pcmSec: 70, failed: 1 })
+  })
 })
