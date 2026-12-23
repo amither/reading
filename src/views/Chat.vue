@@ -27,6 +27,7 @@ let voice: TeacherVoice | null = null
 let recorder: Recorder | null = null
 let timer: number | null = null
 let gone = false
+const starting = ref(false)
 
 const started = computed(() => !!session.value)
 const finished = computed(() => (session.value ? view.value.status === 'done' : !!chat.value?.done))
@@ -35,6 +36,7 @@ const turns = computed(() => (session.value ? view.value.turns : chat.value?.tur
 const duration = computed(() => (session.value ? view.value.durationSec : chat.value?.durationSec ?? 0))
 const lastOf = (role: ChatTurn['role']) => [...view.value.turns].reverse().find((t) => t.role === role)?.text ?? ''
 const lastTeacher = computed(() => lastOf('teacher'))
+const newestIsChild = computed(() => view.value.turns[view.value.turns.length - 1]?.role === 'child')
 const lastChild = computed(() => lastOf('child'))
 
 // 旧的打卡、或出题时 App 被关掉了：进来时再生成开场题
@@ -50,7 +52,8 @@ function sync() {
 
 async function start() {
   const c = checkin.value
-  if (!c?.chat?.opener || session.value) return
+  if (starting.value || !c?.chat?.opener || session.value) return
+  starting.value = true
   error.value = ''
   // 下面到 recorder.start() 为止必须在点击的同步流程里：iOS 只允许在手势里启动音频
   const v = new TeacherVoice()
@@ -70,6 +73,10 @@ async function start() {
     error.value = '麦克风被系统中断了，这次聊天先到这里。'
     s.end()
   }
+  r.onPcmUnavailable = () => {
+    error.value = '这台设备不支持语音识别，暂时不能聊天。'
+    s.end()
+  }
   try {
     await r.start()
     // 老师先说话，录音先暂停
@@ -78,6 +85,7 @@ async function start() {
       // 等麦克风授权期间页面已经离开了
       r.cancel()
       v.close()
+      starting.value = false
       return
     }
   } catch (e: any) {
@@ -85,6 +93,7 @@ async function start() {
     error.value = e?.name === 'NotAllowedError'
       ? '没有麦克风权限。请到系统「设置」中允许使用麦克风后重试。'
       : '无法使用麦克风：' + (e?.message ?? e)
+    starting.value = false
     return
   }
   voice = v
@@ -93,7 +102,7 @@ async function start() {
   session.value = s
   sync()
   timer = window.setInterval(() => s.tick(), 250)
-  void s.closed.then(wrapUp)
+  void s.closed.then(wrapUp).catch(() => {})
   void s.run()
 }
 
@@ -107,7 +116,13 @@ async function wrapUp() {
   recorder = null
   if (!r) return
   const result = await r.stop()
-  if ((session.value?.childTurns ?? 0) > 0 && result.blob.size > 0) await saveChatAudio(taskId, date, result)
+  if ((session.value?.childTurns ?? 0) > 0) {
+    if (result.blob.size > 0) await saveChatAudio(taskId, date, result)
+  } else {
+    // 一句话都没说就结束了：回到开始页，可以重新开始
+    session.value = null
+    starting.value = false
+  }
 }
 
 function endChat() {
@@ -167,7 +182,7 @@ onBeforeUnmount(() => {
         <p v-else class="muted">老师在听，慢慢说～</p>
       </template>
       <template v-else>
-        <div v-if="lastChild" class="bubble mine">{{ lastChild }}</div>
+        <div v-if="newestIsChild" class="bubble mine">{{ lastChild }}</div>
         <div class="big spin">⭐</div>
         <p class="muted">老师在认真听…</p>
       </template>
@@ -198,7 +213,7 @@ onBeforeUnmount(() => {
         <button v-else-if="view.needsAck" class="btn" @click="session?.ack()">我听完了</button>
       </template>
       <template v-else-if="chat?.opener">
-        <button class="btn green" @click="start">开始聊天</button>
+        <button class="btn green" :disabled="starting" @click="start">开始聊天</button>
         <button class="skip" @click="leave">这次先不聊</button>
       </template>
       <button v-else class="btn" @click="leave">返回</button>

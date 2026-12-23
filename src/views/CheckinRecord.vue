@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { jobKey, runQuiz, state } from '../store'
 import { streakDays } from '../core/checkin'
@@ -46,15 +46,21 @@ onMounted(async () => {
   if (!checkin.value) return
   const a = await getAudio(checkin.value.audioId)
   if (a) blob.value = new Blob([a.data], { type: a.mimeType })
-  const chatAudioId = checkin.value.chat?.audioId
-  if (chatAudioId) {
-    const ca = await getAudio(chatAudioId)
+})
+
+// 聊天录音可能在页面打开之后才保存完，所以跟着 audioId 加载
+watch(
+  () => checkin.value?.chat?.audioId,
+  async (id) => {
+    if (!id) return
+    const ca = await getAudio(id)
     if (ca) {
       chatBlob.value = new Blob([ca.data], { type: ca.mimeType })
       chatAudioSec.value = ca.durationSec
     }
-  }
-})
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

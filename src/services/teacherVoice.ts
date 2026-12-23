@@ -6,6 +6,9 @@ export class TeacherVoice {
   private ctx: AudioContext | null = null
   private src: AudioBufferSourceNode | null = null
   private done: (() => void) | null = null
+  /** stop() 的次数：异步等待回来后发现变了，就说明已被叫停，不能再出声 */
+  private gen = 0
+  private closed = false
 
   prime() {
     const AC = window.AudioContext || (window as any).webkitAudioContext
@@ -21,34 +24,49 @@ export class TeacherVoice {
     }
   }
 
-  /** 播放一段 wav，播完才返回；stop() 也会让它返回 */
+  /** 播放一段 wav，播完才返回；stop() 也会让它返回；被停掉后不会再出声 */
   async play(wav: ArrayBuffer): Promise<void> {
+    const gen = this.gen
     const ctx = this.ctx
-    if (!ctx) throw new Error('音频没有启动')
-    await ctx.resume()
-    const buf = await new Promise<AudioBuffer>((resolve, reject) => {
-      // 老版 Safari 只支持回调写法；会转移 ArrayBuffer，所以传副本
-      const p = ctx.decodeAudioData(wav.slice(0), resolve, reject)
-      p?.catch?.(reject)
-    })
+    if (!ctx || this.closed) throw new Error('音频没有启动')
+    await withTimeout(ctx.resume(), 5000)
+    if (this.cancelled(gen)) return
+    const buf = await withTimeout(
+      new Promise<AudioBuffer>((resolve, reject) => {
+        // 老版 Safari 只支持回调写法；会转移 ArrayBuffer，所以传副本
+        const p = ctx.decodeAudioData(wav.slice(0), resolve, reject)
+        p?.catch?.(reject)
+      }),
+      5000,
+    )
+    if (this.cancelled(gen)) return
     await new Promise<void>((resolve) => {
       const src = ctx.createBufferSource()
       src.buffer = buf
       src.connect(ctx.destination)
-      src.onended = () => this.settle()
+      src.onended = () => {
+        if (this.src === src) this.settle()
+      }
       this.src = src
       this.done = resolve
       src.start()
+      // onended 偶尔不来：按时长兜底
+      setTimeout(() => {
+        if (this.src === src) this.settle()
+      }, buf.duration * 1000 + 2000)
     })
   }
 
   /** 用系统朗读念出来；不支持或出错时抛错 */
   speakText(text: string): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (this.closed) return resolve()
       if (!('speechSynthesis' in window)) return reject(new Error('不支持系统朗读'))
       const u = new SpeechSynthesisUtterance(text)
       u.lang = 'zh-CN'
-      u.onend = () => this.settle()
+      u.onend = () => {
+        if (this.done === resolve) this.settle()
+      }
       u.onerror = () => {
         if (this.done === resolve) this.done = null
         reject(new Error('系统朗读失败'))
@@ -64,6 +82,7 @@ export class TeacherVoice {
   }
 
   stop() {
+    this.gen++
     try {
       this.src?.stop()
     } catch {
@@ -74,9 +93,14 @@ export class TeacherVoice {
   }
 
   close() {
+    this.closed = true
     this.stop()
     void this.ctx?.close().catch(() => {})
     this.ctx = null
+  }
+
+  private cancelled(gen: number) {
+    return this.closed || this.gen !== gen
   }
 
   private settle() {
@@ -85,4 +109,20 @@ export class TeacherVoice {
     this.done = null
     d?.()
   }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('音频超时')), ms)
+    p.then(
+      (x) => {
+        clearTimeout(t)
+        resolve(x)
+      },
+      (e) => {
+        clearTimeout(t)
+        reject(e)
+      },
+    )
+  })
 }

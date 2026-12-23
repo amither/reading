@@ -32,6 +32,8 @@ export function createChatDeps(o: {
 }): ChatDeps {
   let chunks: Float32Array[] = []
   let listening = false
+  // 聊天被叫停后不要再让老师出声；下一句老师的话只会在孩子说完之后
+  let stopped = false
   o.recorder.onPcm = (pcm) => {
     if (listening) chunks.push(pcm)
   }
@@ -39,11 +41,14 @@ export function createChatDeps(o: {
     async speak(text) {
       try {
         const cached = text === o.opener && o.openerVoice ? await o.openerVoice : null
-        await o.voice.play(cached ?? (await synthesize(text, o.key)))
+        const wav = cached ?? (await synthesize(text, o.key))
+        if (stopped) return true
+        await o.voice.play(wav)
         return true
       } catch {
         /* 改用系统朗读 */
       }
+      if (stopped) return true
       try {
         await o.voice.speakText(text)
         return true
@@ -51,8 +56,12 @@ export function createChatDeps(o: {
         return false
       }
     },
-    stopSpeaking: () => o.voice.stop(),
+    stopSpeaking() {
+      stopped = true
+      o.voice.stop()
+    },
     startListening() {
+      stopped = false
       chunks = []
       listening = true
       o.recorder.resume()

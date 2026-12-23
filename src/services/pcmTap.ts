@@ -10,7 +10,7 @@ class PcmTap extends AudioWorkletProcessor {
     this.buf = new Float32Array(4096)
     this.n = 0
     this.on = true
-    this.port.onmessage = (e) => { this.on = e.data === 'on' }
+    this.port.onmessage = (e) => { this.on = e.data === 'on'; if (this.on) this.n = 0 }
   }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0]
