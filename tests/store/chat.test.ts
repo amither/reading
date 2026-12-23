@@ -59,6 +59,13 @@ describe('prepareChat', () => {
     await prepareChat('chinese', DATE)
     expect(bodies.length).toBe(n)
   })
+  it('marks none without an api key', async () => {
+    stub()
+    await updateApiKey('')
+    await prepareChat('chinese', DATE)
+    expect(state.chatJobs[KEY]).toBe('none')
+    expect(bodies).toHaveLength(0)
+  })
   it('marks none when the opener cannot be generated', async () => {
     stub({ openerStatus: 500 })
     await prepareChat('chinese', DATE)
@@ -72,6 +79,18 @@ describe('runQuiz prepares the chat', () => {
     stub()
     await runQuiz('chinese', DATE, { finish: async () => LONG })
     expect(state.checkins[0].quiz?.questions).toHaveLength(1)
+    expect(state.checkins[0].chat?.opener).toBeTruthy()
+  })
+  it('waits for recognition when prepareChat is called early', async () => {
+    stub()
+    let release!: (t: string) => void
+    const pending = new Promise<string>((r) => { release = r })
+    const run = runQuiz('chinese', DATE, { finish: () => pending })
+    await prepareChat('chinese', DATE)
+    expect(bodies).toHaveLength(0)
+    release(LONG)
+    await run
+    expect(bodies.some((b) => b.includes('鼓励孩子开口表达') && b.includes(LONG))).toBe(true)
     expect(state.checkins[0].chat?.opener).toBeTruthy()
   })
   it('even when the quiz request fails', async () => {
@@ -102,6 +121,20 @@ describe('saving the chat', () => {
     const audio = await getAudio(chat.audioId!)
     expect(audio?.durationSec).toBe(80)
     expect(new Uint8Array(audio!.data)).toEqual(new Uint8Array([5, 6]))
+  })
+  it('saveChatAudio without a chat writes nothing', async () => {
+    const before = JSON.stringify(state.checkins[0])
+    await saveChatAudio('chinese', DATE, { blob: new Blob([new Uint8Array([5])]), mimeType: 'audio/mp4', durationSec: 1 })
+    expect(JSON.stringify(state.checkins[0])).toBe(before)
+  })
+  it('saveChat after saveChatAudio keeps the audioId', async () => {
+    stub()
+    await prepareChat('chinese', DATE)
+    await saveChatAudio('chinese', DATE, { blob: new Blob([new Uint8Array([5])]), mimeType: 'audio/mp4', durationSec: 1 })
+    const id = state.checkins[0].chat!.audioId
+    expect(id).toBeTruthy()
+    await saveChat('chinese', DATE, { opener: '问', turns: [], durationSec: 5, done: true })
+    expect(state.checkins[0].chat?.audioId).toBe(id)
   })
   it('concurrent writes do not overwrite each other', async () => {
     stub()

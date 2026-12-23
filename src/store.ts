@@ -158,7 +158,7 @@ export async function runQuiz(taskId: TaskId, date: string, live: LiveLike | nul
     } catch {
       state.quizJobs[key] = 'none'
     }
-    await prepareChat(taskId, date)
+    await prepareChat(taskId, date, true)
   } catch {
     state.quizJobs[key] = 'none'
   }
@@ -186,10 +186,16 @@ export function chatContext(c: Checkin): ChatContext {
 }
 
 /** 准备聊天：生成开场题写回打卡记录，并预先合成语音。任何失败都只是没有「聊一聊」 */
-export async function prepareChat(taskId: TaskId, date: string) {
+export async function prepareChat(taskId: TaskId, date: string, fromQuiz = false) {
   const key = jobKey(taskId, date)
   const cur = state.checkins.find((c) => c.taskId === taskId && c.date === date)
-  if (!cur || !state.apiKey || state.chatJobs[key] === 'running') return
+  if (!cur || state.chatJobs[key] === 'running') return
+  // 还在识别或出题时，等 runQuiz 自己来准备，免得用空文字生成开场题
+  if (!fromQuiz && state.quizJobs[key] === 'running') return
+  if (!state.apiKey) {
+    state.chatJobs[key] = 'none'
+    return
+  }
   if (cur.chat?.opener) {
     state.chatJobs[key] = 'done'
     return
@@ -199,7 +205,9 @@ export async function prepareChat(taskId: TaskId, date: string) {
     const opener = await generateOpener(chatContext(cur), state.apiKey)
     if (opener) {
       await patchCheckin(taskId, date, (c) => ({ chat: c.chat?.opener ? c.chat : { opener, turns: [], durationSec: 0, done: false } }))
-      openerVoices.set(key, synthesize(opener, state.apiKey).catch(() => null))
+      // 语音要和实际存下的开场题一致
+      const stored = state.checkins.find((c) => c.taskId === taskId && c.date === date)?.chat?.opener
+      if (stored) openerVoices.set(key, synthesize(stored, state.apiKey).catch(() => null))
     }
     state.chatJobs[key] = opener ? 'done' : 'none'
   } catch {
@@ -214,6 +222,8 @@ export async function saveChat(taskId: TaskId, date: string, chat: ChatData) {
 
 /** 聊天结束后保存孩子说话部分的录音 */
 export async function saveChatAudio(taskId: TaskId, date: string, audio: { blob: Blob; mimeType: string; durationSec: number }) {
+  // 没有聊天记录就不存录音，免得留下没人引用的音频
+  if (!state.checkins.find((c) => c.taskId === taskId && c.date === date)?.chat) return
   const id = crypto.randomUUID()
   await repo.saveAudio({ id, data: await audio.blob.arrayBuffer(), mimeType: audio.mimeType, durationSec: audio.durationSec })
   await patchCheckin(taskId, date, (c) => (c.chat ? { chat: { ...c.chat, audioId: id } } : {}))
