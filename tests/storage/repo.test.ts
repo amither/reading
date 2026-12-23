@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect, beforeEach } from 'vitest'
-import { loadSettings, saveSettings, listCheckins, saveCheckin, getAudio, clearRecords, loadRoster, saveRoster, defaultSettings } from '../../src/storage/repo'
+import { loadSettings, saveSettings, listCheckins, saveCheckin, saveAudio, getAudio, clearRecords, loadRoster, saveRoster, defaultSettings } from '../../src/storage/repo'
 import type { Checkin, AudioRecord } from '../../src/types'
 
 const checkin = (date: string): Checkin => ({ taskId: 'chinese', date, submittedAt: 5, isMakeup: false, durationSec: 12, audioId: 'a-' + date })
@@ -9,6 +9,10 @@ const audio = (date: string): AudioRecord => ({ id: 'a-' + date, data: new Uint8
 beforeEach(async () => { await clearRecords() })
 
 describe('repo', () => {
+  it('saves a standalone audio record', async () => {
+    await saveAudio({ id: 'chat-x', data: new Uint8Array([4]).buffer, mimeType: 'audio/mp4', durationSec: 3 })
+    expect((await getAudio('chat-x'))?.durationSec).toBe(3)
+  })
   it('returns default settings when empty and persists edits', async () => {
     expect((await loadSettings()).tasks.chinese.title).toBe(defaultSettings().tasks.chinese.title)
     const s = defaultSettings(); s.name = '小明'; s.grade = '一年级'; s.className = '2班'

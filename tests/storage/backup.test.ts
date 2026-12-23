@@ -64,6 +64,14 @@ describe('export/import', () => {
     await importBackup(bytes, 'overwrite')
     expect((await loadSettings()).name).toBe('备份')
   })
+  it('keeps the chat recording on import', async () => {
+    const withChat: Checkin = { ...c('2026-11-09', 20), chat: { opener: '问', turns: [], durationSec: 100, audioId: 'chat-1', done: true } }
+    const bytes = packBackup({ checkins: [withChat], settings: defaultSettings(), audios: [a('a-2026-11-09'), a('chat-1', 9)] })
+    await importBackup(bytes, 'merge')
+    expect(new Uint8Array((await getAudio('chat-1'))!.data)).toEqual(new Uint8Array([9, 9]))
+    await importBackup(bytes, 'merge')
+    expect(await getAudio('chat-1')).toBeDefined()
+  })
 })
 
 describe('backup and the DeepSeek key', () => {

@@ -60,7 +60,9 @@ export async function importBackup(bytes: Uint8Array, mode: 'overwrite' | 'merge
   const db = await getDb()
   const existing = mode === 'merge' ? await listCheckins() : []
   const merged = mergeCheckins(existing, incoming.checkins)
-  const keepAudioIds = new Set(merged.map((c) => c.audioId))
+  // 打卡录音和聊天录音都要保留
+  const audioIdsOf = (c: Checkin) => [c.audioId, c.chat?.audioId].filter((x): x is string => !!x)
+  const keepAudioIds = new Set(merged.flatMap(audioIdsOf))
   const incomingAudio = new Map(incoming.audios.map((x) => [x.id, x]))
 
   const tx = db.transaction(['checkins', 'audios'], 'readwrite')
@@ -73,8 +75,10 @@ export async function importBackup(bytes: Uint8Array, mode: 'overwrite' | 'merge
   }
   for (const c of merged) {
     await cs.put(c)
-    const audio = incomingAudio.get(c.audioId)
-    if (audio) await as.put(audio)
+    for (const id of audioIdsOf(c)) {
+      const audio = incomingAudio.get(id)
+      if (audio) await as.put(audio)
+    }
   }
   await tx.done
   if (mode === 'overwrite') await saveSettings(incoming.settings)

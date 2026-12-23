@@ -78,6 +78,11 @@ export async function saveCheckin(c: Checkin, a: AudioRecord) {
   await Promise.all([tx.objectStore('checkins').put(c), tx.objectStore('audios').put(a), tx.done])
 }
 
+/** 单独保存一段录音（聊天录音） */
+export async function saveAudio(a: AudioRecord) {
+  await (await getDb()).put('audios', a)
+}
+
 export async function getAudio(id: string): Promise<AudioRecord | undefined> {
   return (await getDb()).get('audios', id)
 }
