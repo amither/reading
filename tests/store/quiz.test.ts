@@ -80,15 +80,16 @@ describe('runQuiz', () => {
 
 describe('grade in the prompt', () => {
   it('sends the grade from settings to the model', async () => {
-    let body = ''
+    const bodies: string[] = []
     vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => {
-      body = String(init.body)
+      bodies.push(String(init.body))
       return new Response(JSON.stringify({ choices: [{ message: { content: quizJson } }] }))
     })
     state.settings.grade = '三年级'
     await runQuiz('chinese', '2026-11-23', { finish: async () => LONG })
-    expect(JSON.parse(body).messages[0].content).toContain('三年级')
-    expect(body).not.toContain('一年级')
+    // 第一次请求是出题，之后才是开场题和语音合成
+    expect(JSON.parse(bodies[0]).messages[0].content).toContain('三年级')
+    expect(bodies[0]).not.toContain('一年级')
   })
 })
 

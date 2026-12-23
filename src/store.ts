@@ -1,10 +1,11 @@
 import { reactive } from 'vue'
-import type { Checkin, Meta, Settings, TaskId } from './types'
+import type { ChatData, Checkin, Meta, Settings, TaskId } from './types'
 import { toDateStr } from './core/date'
 import { canCheckin } from './core/checkin'
 import { countWords } from './core/wordCount'
+import type { ChatContext } from './core/chat'
 import * as repo from './storage/repo'
-import { generateQuiz } from './services/deepseek'
+import { generateOpener, generateQuiz, synthesize } from './services/deepseek'
 import { LiveAsr } from './services/liveAsr'
 import { PCM_RATE } from './services/pcmTap'
 import { decodeToPcm16k } from './services/audioDecode'
@@ -18,6 +19,7 @@ export const state = reactive({
   meta: { a2hsPrompted: false } as Meta,
   apiKey: '',
   quizJobs: {} as Record<string, 'running' | 'done' | 'none'>,
+  chatJobs: {} as Record<string, 'running' | 'done' | 'none'>,
 })
 
 export async function reload() {
@@ -71,11 +73,18 @@ export async function updateApiKey(key: string) {
   state.apiKey = key
 }
 
-async function patchCheckin(taskId: TaskId, date: string, patch: Partial<Checkin>) {
-  const cur = state.checkins.find((c) => c.taskId === taskId && c.date === date)
-  if (!cur) return
-  await repo.putCheckin({ ...cur, ...patch })
-  state.checkins = await repo.listCheckins()
+// 写回打卡记录要排队：出题、开场题、聊天、答题可能同时在写，每次都基于最新的记录修改，不会互相覆盖
+let writes: Promise<unknown> = Promise.resolve()
+
+function patchCheckin(taskId: TaskId, date: string, patch: Partial<Checkin> | ((cur: Checkin) => Partial<Checkin>)): Promise<void> {
+  const run = writes.then(async () => {
+    const cur = state.checkins.find((c) => c.taskId === taskId && c.date === date)
+    if (!cur) return
+    await repo.putCheckin({ ...cur, ...(typeof patch === 'function' ? patch(cur) : patch) })
+    state.checkins = await repo.listCheckins()
+  })
+  writes = run.catch(() => {})
+  return run
 }
 
 type LiveLike = { finish(): Promise<string>; stats?: { pcmSec: number; failed: number } }
@@ -139,11 +148,17 @@ export async function runQuiz(taskId: TaskId, date: string, live: LiveLike | nul
     // 识别完先写回文字和字数：后面出题即使失败，字数也已经有了
     const wordCount = countWords(transcript, taskId)
     await patchCheckin(taskId, date, { transcript, wordCount: wordCount || undefined, ...(notes.length ? { asrNote: notes.join('；') } : {}) })
-    const questions = await generateQuiz(transcript, taskId, state.apiKey, undefined, state.settings.grade)
-    await patchCheckin(taskId, date, {
-      quiz: questions.length ? { questions, picks: questions.map(() => null) } : undefined,
-    })
-    state.quizJobs[key] = questions.length ? 'done' : 'none'
+    // 出题失败也要接着准备聊天：没有选择题时照样可以聊
+    try {
+      const questions = await generateQuiz(transcript, taskId, state.apiKey, undefined, state.settings.grade)
+      await patchCheckin(taskId, date, {
+        quiz: questions.length ? { questions, picks: questions.map(() => null) } : undefined,
+      })
+      state.quizJobs[key] = questions.length ? 'done' : 'none'
+    } catch {
+      state.quizJobs[key] = 'none'
+    }
+    await prepareChat(taskId, date)
   } catch {
     state.quizJobs[key] = 'none'
   }
@@ -151,9 +166,55 @@ export async function runQuiz(taskId: TaskId, date: string, live: LiveLike | nul
 
 /** 记录作答；答过的题不能改 */
 export async function answerQuiz(taskId: TaskId, date: string, qi: number, pick: number) {
+  await patchCheckin(taskId, date, (cur) => {
+    if (!cur.quiz || cur.quiz.picks[qi] !== null) return {}
+    const picks = [...cur.quiz.picks]
+    picks[qi] = pick
+    return { quiz: { ...cur.quiz, picks } }
+  })
+}
+
+/** 开场题的语音：生成开场题后立即合成，只放在内存里 */
+const openerVoices = new Map<string, Promise<ArrayBuffer | null>>()
+
+export function openerVoice(taskId: TaskId, date: string): Promise<ArrayBuffer | null> | undefined {
+  return openerVoices.get(jobKey(taskId, date))
+}
+
+export function chatContext(c: Checkin): ChatContext {
+  return { taskId: c.taskId, task: state.settings.tasks[c.taskId], transcript: c.transcript ?? '', grade: state.settings.grade }
+}
+
+/** 准备聊天：生成开场题写回打卡记录，并预先合成语音。任何失败都只是没有「聊一聊」 */
+export async function prepareChat(taskId: TaskId, date: string) {
+  const key = jobKey(taskId, date)
   const cur = state.checkins.find((c) => c.taskId === taskId && c.date === date)
-  if (!cur?.quiz || cur.quiz.picks[qi] !== null) return
-  const picks = [...cur.quiz.picks]
-  picks[qi] = pick
-  await patchCheckin(taskId, date, { quiz: { ...cur.quiz, picks } })
+  if (!cur || !state.apiKey || state.chatJobs[key] === 'running') return
+  if (cur.chat?.opener) {
+    state.chatJobs[key] = 'done'
+    return
+  }
+  state.chatJobs[key] = 'running'
+  try {
+    const opener = await generateOpener(chatContext(cur), state.apiKey)
+    if (opener) {
+      await patchCheckin(taskId, date, (c) => ({ chat: c.chat?.opener ? c.chat : { opener, turns: [], durationSec: 0, done: false } }))
+      openerVoices.set(key, synthesize(opener, state.apiKey).catch(() => null))
+    }
+    state.chatJobs[key] = opener ? 'done' : 'none'
+  } catch {
+    state.chatJobs[key] = 'none'
+  }
+}
+
+/** 保存聊天进度（每轮结束都会调用）；已经存好的录音编号不丢 */
+export async function saveChat(taskId: TaskId, date: string, chat: ChatData) {
+  await patchCheckin(taskId, date, (c) => ({ chat: { ...chat, audioId: c.chat?.audioId ?? chat.audioId } }))
+}
+
+/** 聊天结束后保存孩子说话部分的录音 */
+export async function saveChatAudio(taskId: TaskId, date: string, audio: { blob: Blob; mimeType: string; durationSec: number }) {
+  const id = crypto.randomUUID()
+  await repo.saveAudio({ id, data: await audio.blob.arrayBuffer(), mimeType: audio.mimeType, durationSec: audio.durationSec })
+  await patchCheckin(taskId, date, (c) => (c.chat ? { chat: { ...c.chat, audioId: id } } : {}))
 }
