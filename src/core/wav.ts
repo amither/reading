@@ -75,3 +75,25 @@ export function findQuietCut(samples: Float32Array, sampleRate: number, fromSec:
   }
   return best + (win >> 1)
 }
+
+/**
+ * TTS 返回的 WAV 是否完整：合成中途失败时响应会被截断。
+ * 流式返回的头里数据长度可能是占位值（0 或 0xFFFFFFFF），这时只要求有数据。
+ */
+export function wavComplete(buf: ArrayBuffer): boolean {
+  if (buf.byteLength <= 44) return false
+  const v = new DataView(buf)
+  const tag = (o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3))
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return false
+  let o = 12
+  while (o + 8 <= buf.byteLength) {
+    const size = v.getUint32(o + 4, true)
+    if (tag(o) === 'data') {
+      const have = buf.byteLength - o - 8
+      if (size === 0 || size === 0xffffffff) return have > 0
+      return have >= size
+    }
+    o += 8 + size + (size % 2)
+  }
+  return false
+}

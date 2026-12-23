@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Resampler, encodeWav, findQuietCut } from '../../src/core/wav'
+import { Resampler, encodeWav, findQuietCut, wavComplete } from '../../src/core/wav'
 
 describe('Resampler', () => {
   it('48k -> 16k keeps a constant signal and divides the length by 3', () => {
@@ -50,5 +50,25 @@ describe('findQuietCut', () => {
   it('returns the buffer length when the buffer is shorter than the range', () => {
     const s = new Float32Array(10 * rate)
     expect(findQuietCut(s, rate, 50, 60)).toBe(s.length)
+  })
+})
+
+describe('wavComplete', () => {
+  const wav = () => encodeWav(new Float32Array(1000).fill(0.1), 16000)
+  const buf = (u: Uint8Array) => u.slice().buffer as ArrayBuffer
+  it('accepts a whole file', () => {
+    expect(wavComplete(buf(wav()))).toBe(true)
+  })
+  it('rejects a file cut off in the middle of the data', () => {
+    expect(wavComplete(buf(wav().subarray(0, 900)))).toBe(false)
+  })
+  it('accepts a streamed file whose header carries a placeholder length', () => {
+    const u = wav()
+    new DataView(u.buffer).setUint32(40, 0xffffffff, true)
+    expect(wavComplete(buf(u))).toBe(true)
+  })
+  it('rejects anything that is not a wav or has no samples', () => {
+    expect(wavComplete(buf(new TextEncoder().encode('{"error":"x"}')))).toBe(false)
+    expect(wavComplete(buf(encodeWav(new Float32Array(0), 16000)))).toBe(false)
   })
 })
