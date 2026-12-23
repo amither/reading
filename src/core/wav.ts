@@ -79,6 +79,7 @@ export function findQuietCut(samples: Float32Array, sampleRate: number, fromSec:
 /**
  * TTS 返回的 WAV 是否完整：合成中途失败时响应会被截断。
  * 流式返回的头里数据长度可能是占位值（0 或 0xFFFFFFFF），这时只要求有数据。
+ * 头里是占位长度时，中途被截断的响应无法识别。
  */
 export function wavComplete(buf: ArrayBuffer): boolean {
   if (buf.byteLength <= 44) return false

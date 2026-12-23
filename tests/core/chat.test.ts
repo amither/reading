@@ -106,6 +106,20 @@ describe('buildReplyMessages', () => {
     expect(buildReplyMessages(ctx(), turns, 'may_end', 200).at(-1)!.content).toContain('200秒')
     expect(buildReplyMessages(ctx(), turns, 'must_end', 280).at(-1)!.content).toContain('必须结束')
   })
+  it('puts the note in its own user message when there are no turns', () => {
+    const msgs = buildReplyMessages(ctx(), [], 'continue', 0)
+    expect(msgs[0].content).not.toContain('end 必须是 false')
+    expect(msgs).toHaveLength(2)
+    expect(msgs[1].role).toBe('user')
+    expect(msgs[1].content).toContain('end 必须是 false')
+  })
+  it('appends a separate user message when the teacher spoke last', () => {
+    const t = [{ role: 'teacher' as const, text: '你喜欢小兔子吗？' }]
+    const msgs = buildReplyMessages(ctx(), t, 'may_end', 200)
+    expect(msgs.map((m) => m.role)).toEqual(['system', 'assistant', 'user'])
+    expect(msgs[1].content).toBe('你喜欢小兔子吗？')
+    expect(msgs[2].content).toContain('200秒')
+  })
 })
 
 describe('formatting', () => {

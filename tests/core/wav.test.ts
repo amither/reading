@@ -67,6 +67,39 @@ describe('wavComplete', () => {
     new DataView(u.buffer).setUint32(40, 0xffffffff, true)
     expect(wavComplete(buf(u))).toBe(true)
   })
+  // 手工拼 WAV：chunks 依次排在 RIFF/WAVE 头后面，size 可单独指定（默认取内容长度）
+  const build = (chunks: { id: string; body: number[]; size?: number }[]) => {
+    const total = 12 + chunks.reduce((n, c) => n + 8 + c.body.length + (c.body.length % 2), 0)
+    const u = new Uint8Array(total)
+    const v = new DataView(u.buffer)
+    const put = (o: number, t: string) => [...t].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)))
+    put(0, 'RIFF')
+    v.setUint32(4, total - 8, true)
+    put(8, 'WAVE')
+    let o = 12
+    for (const c of chunks) {
+      put(o, c.id)
+      v.setUint32(o + 4, c.size ?? c.body.length, true)
+      u.set(c.body, o + 8)
+      o += 8 + c.body.length + (c.body.length % 2)
+    }
+    return u
+  }
+  const fmt = { id: 'fmt ', body: new Array(16).fill(0) }
+  const samples = new Array(40).fill(1)
+  it('walks past an odd-sized chunk and its pad byte to reach the data', () => {
+    const u = build([fmt, { id: 'LIST', body: [1, 2, 3] }, { id: 'data', body: samples }])
+    expect(wavComplete(buf(u))).toBe(true)
+    expect(wavComplete(buf(u.subarray(0, u.length - 5)))).toBe(false)
+  })
+  it('accepts a data size placeholder of 0 when samples are present', () => {
+    const u = build([fmt, { id: 'data', body: samples, size: 0 }])
+    expect(wavComplete(buf(u))).toBe(true)
+  })
+  it('rejects a non-data chunk whose declared size runs past the end', () => {
+    const u = build([fmt, { id: 'LIST', body: [1, 2, 3, 4], size: 1000 }, { id: 'data', body: samples }])
+    expect(wavComplete(buf(u))).toBe(false)
+  })
   it('rejects anything that is not a wav or has no samples', () => {
     expect(wavComplete(buf(new TextEncoder().encode('{"error":"x"}')))).toBe(false)
     expect(wavComplete(buf(encodeWav(new Float32Array(0), 16000)))).toBe(false)

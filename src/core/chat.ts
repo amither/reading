@@ -132,6 +132,9 @@ export function buildReplyMessages(ctx: ChatContext, turns: ChatTurn[], phase: C
     if (t.role === 'teacher') msgs.push({ role: 'assistant', content: t.text })
     else msgs.push({ role: 'user', content: isSilent(t.text) ? '（孩子没有说话）' : t.text })
   }
-  msgs[msgs.length - 1].content += `\n${PHASE_NOTE[phase](elapsedSec)}`
+  const note = PHASE_NOTE[phase](elapsedSec)
+  const last = msgs[msgs.length - 1]
+  if (last.role === 'user') last.content += `\n${note}`
+  else msgs.push({ role: 'user', content: note })
   return msgs
 }
