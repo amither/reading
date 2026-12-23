@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { ApiError, checkKey, describeError, generateQuiz, transcribeWav } from '../../src/services/deepseek'
+import { ApiError, chatReply, checkKey, describeError, generateOpener, generateQuiz, synthesize, transcribeWav } from '../../src/services/deepseek'
+import { encodeWav } from '../../src/core/wav'
+import { defaultSettings } from '../../src/storage/repo'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const chat = (content: string) => json({ choices: [{ message: { content } }] })
@@ -73,5 +75,62 @@ describe('error messages', () => {
     const bad = (async () => json({}, 401)) as unknown as typeof fetch
     expect(await checkKey('k', ok)).toBe('密钥可用')
     expect(await checkKey('k', bad)).toBe('密钥无效')
+  })
+})
+
+describe('synthesize', () => {
+  const wav = encodeWav(new Float32Array(800).fill(0.1), 16000)
+  it('posts the text with the stella voice and returns the wav', async () => {
+    let seen: { url: string; body: any } | null = null
+    const f = (async (url: string, init: RequestInit) => {
+      seen = { url, body: JSON.parse(init.body as string) }
+      return new Response(wav.slice(), { headers: { 'Content-Type': 'audio/wav' } })
+    }) as unknown as typeof fetch
+    const out = await synthesize('你好', 'sk-x', f)
+    expect(seen!.url).toBe('https://api.deepseek.com/v1/tools/tts')
+    expect(seen!.body).toEqual({ text: '你好', voice_id: 'stella', format: 'wav' })
+    expect(out.byteLength).toBe(wav.length)
+  })
+  it('fails on a truncated response', async () => {
+    const f = (async () => new Response(wav.slice(0, 500))) as unknown as typeof fetch
+    await expect(synthesize('你好', 'k', f)).rejects.toThrow('不完整')
+  })
+  it('throws ApiError carrying the status', async () => {
+    const f = (async () => json({}, 400)) as unknown as typeof fetch
+    await expect(synthesize('你好', 'k', f)).rejects.toMatchObject({ status: 400 })
+  })
+})
+
+describe('generateOpener', () => {
+  const ctx = { taskId: 'chinese' as const, task: defaultSettings().tasks.chinese, transcript: LONG, grade: '' }
+  it('returns the question', async () => {
+    const f = (async () => chat('{"question":"如果你是小兔子，你会怎么做？"}')) as unknown as typeof fetch
+    expect(await generateOpener(ctx, 'k', f)).toBe('如果你是小兔子，你会怎么做？')
+  })
+  it('retries once after a bad answer or a failed request, then gives up', async () => {
+    let calls = 0
+    const f = (async () => (++calls === 1 ? json({}, 500) : chat('   '))) as unknown as typeof fetch
+    expect(await generateOpener(ctx, 'k', f)).toBe('')
+    expect(calls).toBe(2)
+  })
+})
+
+describe('chatReply', () => {
+  const msgs = [{ role: 'user' as const, content: '我喜欢' }]
+  it('returns the reply corrected for the phase', async () => {
+    const f = (async () => chat('{"reply":"为什么？","end":true}')) as unknown as typeof fetch
+    expect(await chatReply(msgs, 'continue', 'k', f)).toEqual({ reply: '为什么？', end: false })
+  })
+  it('sends assistant turns through unchanged', async () => {
+    let body: any
+    const f = (async (_u: string, init: RequestInit) => { body = JSON.parse(init.body as string); return chat('{"reply":"好","end":false}') }) as unknown as typeof fetch
+    await chatReply([{ role: 'assistant', content: '问' }, ...msgs], 'continue', 'k', f)
+    expect(body.messages[0]).toEqual({ role: 'assistant', content: '问' })
+  })
+  it('retries once and returns null when both attempts fail', async () => {
+    let calls = 0
+    const f = (async () => { calls++; return json({}, 503) }) as unknown as typeof fetch
+    expect(await chatReply(msgs, 'continue', 'k', f)).toBeNull()
+    expect(calls).toBe(2)
   })
 })

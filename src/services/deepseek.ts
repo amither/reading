@@ -1,15 +1,20 @@
 import { buildMessages, enoughText, parseQuiz, shuffleQuestion } from '../core/quiz'
+import { buildOpenerMessages, parseOpener, parseReply, type ChatContext, type ChatMessage, type ChatPhase } from '../core/chat'
+import { wavComplete } from '../core/wav'
 import type { QuizQuestion, TaskId } from '../types'
 
 const BASE = 'https://api.deepseek.com'
 const MODEL = 'deepseek-flash'
 
 type Fetch = typeof fetch
-type Message = { role: 'system' | 'user'; content: string }
+type Message = ChatMessage
 
 /** 单次请求超时：网络卡住时不要一直等下去 */
 export const ASR_TIMEOUT_MS = 45_000
 export const CHAT_TIMEOUT_MS = 60_000
+export const TTS_TIMEOUT_MS = 30_000
+/** 老师的声音：女声 */
+const VOICE = 'stella'
 
 async function fetchWithTimeout(f: Fetch, url: string, init: RequestInit, ms: number): Promise<Response> {
   const ctrl = new AbortController()
@@ -69,6 +74,45 @@ export async function generateQuiz(transcript: string, taskId: TaskId, key: stri
     if (qs.length || content.trim()) return qs.map((q) => shuffleQuestion(q))
   }
   return []
+}
+
+/** 语音合成：返回完整的 WAV；响应被截断（合成中途失败）时抛错 */
+export async function synthesize(text: string, key: string, f: Fetch = fetch, timeoutMs = TTS_TIMEOUT_MS): Promise<ArrayBuffer> {
+  const res = await fetchWithTimeout(f, `${BASE}/v1/tools/tts`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice_id: VOICE, format: 'wav' }),
+  }, timeoutMs)
+  if (!res.ok) throw new ApiError(res.status, `TTS ${res.status}`)
+  const buf = await res.arrayBuffer()
+  if (!wavComplete(buf)) throw new Error('TTS 音频不完整')
+  return buf
+}
+
+/** 生成开场的开放题；失败或内容不合格时重试一次，仍不行返回空字符串 */
+export async function generateOpener(ctx: ChatContext, key: string, f: Fetch = fetch): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const q = parseOpener(await chatJson(buildOpenerMessages(ctx), key, f, 300))
+      if (q) return q
+    } catch {
+      /* 重试一次 */
+    }
+  }
+  return ''
+}
+
+/** 老师的下一句；失败或内容不合格时重试一次，仍不行返回 null */
+export async function chatReply(messages: Message[], phase: ChatPhase, key: string, f: Fetch = fetch): Promise<{ reply: string; end: boolean } | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = parseReply(await chatJson(messages, key, f, 400), phase)
+      if (r) return r
+    } catch {
+      /* 重试一次 */
+    }
+  }
+  return null
 }
 
 export function describeError(e: unknown): string {
