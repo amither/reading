@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LiveAsr } from '../../src/services/liveAsr'
+import { LiveAsr, transcribeOnce } from '../../src/services/liveAsr'
 
 const rate = 16000
 const pcm = (sec: number) => new Float32Array(Math.round(sec * rate)).fill(0.3)
@@ -56,5 +56,26 @@ describe('LiveAsr', () => {
     pushSeconds(live, 70)
     await live.finish()
     expect(live.stats).toEqual({ pcmSec: 70, failed: 1 })
+  })
+})
+
+describe('transcribeOnce', () => {
+  it('recognises one turn in a single request', async () => {
+    let calls = 0
+    const f = (async () => { calls++; return json({ text: ' 我喜欢小兔子 ' }) }) as unknown as typeof fetch
+    expect(await transcribeOnce(pcm(5), 'k', f, 0)).toBe('我喜欢小兔子')
+    expect(calls).toBe(1)
+  })
+  it('skips the request for less than half a second of audio', async () => {
+    let calls = 0
+    const f = (async () => { calls++; return json({ text: 'x' }) }) as unknown as typeof fetch
+    expect(await transcribeOnce(pcm(0.3), 'k', f, 0)).toBe('')
+    expect(calls).toBe(0)
+  })
+  it('returns empty after retries keep failing', async () => {
+    let calls = 0
+    const f = (async () => { calls++; return json({}, 500) }) as unknown as typeof fetch
+    expect(await transcribeOnce(pcm(5), 'k', f, 0)).toBe('')
+    expect(calls).toBe(3)
   })
 })

@@ -20,6 +20,17 @@ async function withRetry<T>(fn: () => Promise<T>, delayMs: number): Promise<T> {
   throw last
 }
 
+/** 识别一轮对话里孩子说的话（不超过 120 秒）；不足半秒或识别失败返回空字符串 */
+export async function transcribeOnce(pcm: Float32Array, key: string, f: typeof fetch = fetch, retryDelayMs = 800): Promise<string> {
+  if (pcm.length < RATE / 2) return ''
+  const wav = encodeWav(pcm, RATE)
+  try {
+    return (await withRetry(() => transcribeWav(wav, key, f), retryDelayMs)).trim()
+  } catch {
+    return ''
+  }
+}
+
 /** 边录边识别：喂入 16kHz 单声道 PCM，每约 60 秒切一段并按顺序送去识别 */
 export class LiveAsr {
   private seg = new Segmenter(RATE)
