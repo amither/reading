@@ -7,6 +7,8 @@ import { getAudio } from '../storage/repo'
 import Avatar from '../components/Avatar.vue'
 import AudioPlayer from '../components/AudioPlayer.vue'
 import QuizReview from '../components/QuizReview.vue'
+import ChatLog from '../components/ChatLog.vue'
+import { formatDuration } from '../core/chat'
 import { quizScore } from '../core/quiz'
 import { formatCount, readingSpeed, unitOf, wordCountOf } from '../core/wordCount'
 import type { TaskId } from '../types'
@@ -17,6 +19,8 @@ const taskId = route.params.id as TaskId
 const date = route.params.date as string
 const checkin = computed(() => state.checkins.find((c) => c.taskId === taskId && c.date === date))
 const blob = ref<Blob | null>(null)
+const chatBlob = ref<Blob | null>(null)
+const chatAudioSec = ref(0)
 const streak = computed(() => streakDays(state.checkins, taskId, state.today))
 const name = computed(() => state.settings.name || '我')
 const klass = computed(() => state.settings.grade + state.settings.className)
@@ -42,6 +46,14 @@ onMounted(async () => {
   if (!checkin.value) return
   const a = await getAudio(checkin.value.audioId)
   if (a) blob.value = new Blob([a.data], { type: a.mimeType })
+  const chatAudioId = checkin.value.chat?.audioId
+  if (chatAudioId) {
+    const ca = await getAudio(chatAudioId)
+    if (ca) {
+      chatBlob.value = new Blob([ca.data], { type: ca.mimeType })
+      chatAudioSec.value = ca.durationSec
+    }
+  }
 })
 </script>
 
@@ -76,6 +88,17 @@ onMounted(async () => {
         </div>
         <QuizReview :quiz="checkin.quiz" class="quiz-review" />
       </template>
+      <template v-if="checkin.chat?.done">
+        <div class="quiz-sum"><span>聊一聊：聊了 {{ formatDuration(checkin.chat.durationSec) }}</span></div>
+        <div class="chat-box">
+          <AudioPlayer v-if="chatBlob" :blob="chatBlob" :duration-sec="chatAudioSec" class="chat-audio" />
+          <ChatLog :turns="checkin.chat.turns" />
+        </div>
+      </template>
+      <div v-else-if="state.apiKey && !running" class="quiz-sum">
+        <span>聊一聊：老师有一个问题想听你说</span>
+        <router-link :to="`/task/${taskId}/chat/${date}`">去聊一聊</router-link>
+      </div>
     </div>
     <div v-else class="card muted">没有这天的打卡记录</div>
     <div class="bottom-bar"><div class="end">{{ date < state.today ? '已过打卡日期' : '今日已打卡' }}</div></div>
@@ -83,6 +106,8 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.chat-box { margin: 12px 0 0 64px; }
+.chat-audio { margin-bottom: 12px; }
 .who { display: flex; gap: 12px; align-items: center; }
 .info { flex: 1; }
 .name { font-size: 20px; }

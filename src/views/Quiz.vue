@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { answerQuiz, jobKey, runQuiz, state } from '../store'
 import { quizScore } from '../core/quiz'
 import QuizReview from '../components/QuizReview.vue'
+import ChatInvite from '../components/ChatInvite.vue'
 import type { TaskId } from '../types'
 
 const route = useRoute()
@@ -76,6 +77,7 @@ function leave() {
         <div class="big">🌟</div>
         <h2>答对 {{ score.right }}/{{ score.total }}</h2>
       </div>
+      <ChatInvite :task-id="taskId" :date="date" />
       <QuizReview :quiz="quiz" />
     </div>
 
@@ -89,6 +91,7 @@ function leave() {
       <h2>这次没有题目</h2>
       <p v-if="checkin?.asrNote" class="muted">{{ checkin.asrNote }}</p>
       <button v-if="state.apiKey && checkin" class="btn small" @click="retry">重新识别并出题</button>
+      <ChatInvite :task-id="taskId" :date="date" />
     </div>
 
     <div class="bottom-bar">
