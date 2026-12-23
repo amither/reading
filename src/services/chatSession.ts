@@ -57,29 +57,37 @@ export class ChatSession {
   }
 
   async run() {
-    if (this.stopped) return
+    if (this.stopped || this.startedAt !== null) return
     this.startedAt = this.deps.now()
-    this.turns.push({ role: 'teacher', text: this.opener })
-    await this.say(this.opener)
-    let end = false
-    while (!this.stopped && !end) {
-      const pcm = await this.listen()
-      if (this.stopped) break
-      this.set('thinking')
-      const text = (await this.deps.transcribe(pcm)).trim()
-      if (this.stopped) break
-      this.turns.push({ role: 'child', text })
-      this.silent = isSilent(text) ? this.silent + 1 : 0
-      await this.persist()
-      const phase = chatPhase(this.elapsedSec, this.childTurns, this.silent)
-      const r = (await this.deps.reply(this.turns, phase, this.elapsedSec)) ?? { reply: FALLBACK_END, end: true }
-      if (this.stopped) break
-      this.turns.push({ role: 'teacher', text: r.reply })
-      await this.persist()
-      end = r.end
-      await this.say(r.reply)
+    try {
+      this.turns.push({ role: 'teacher', text: this.opener })
+      await this.say(this.opener)
+      let end = false
+      while (!this.stopped && !end) {
+        const pcm = await this.listen()
+        if (this.stopped) break
+        this.set('thinking')
+        const text = (await this.deps.transcribe(pcm)).trim()
+        if (this.stopped) break
+        this.turns.push({ role: 'child', text })
+        this.onChange()
+        this.silent = isSilent(text) ? this.silent + 1 : 0
+        await this.persist()
+        if (this.stopped) break
+        const elapsed = this.elapsedSec
+        const phase = chatPhase(elapsed, this.childTurns, this.silent)
+        const r = (await this.deps.reply(this.turns, phase, elapsed)) ?? { reply: FALLBACK_END, end: true }
+        if (this.stopped) break
+        this.turns.push({ role: 'teacher', text: r.reply })
+        await this.persist()
+        end = r.end
+        await this.say(r.reply)
+      }
+    } catch {
+      // 依赖出错也要走到 finally 收尾，不向外抛
+    } finally {
+      await this.finish()
     }
-    await this.finish()
   }
 
   /** 孩子点「我说完了」 */
@@ -114,9 +122,10 @@ export class ChatSession {
     this.set('teacher')
     const ok = await this.deps.speak(text)
     if (!ok && !this.stopped) {
+      const wait = new Promise<void>((r) => (this.wake = r))
       this.needsAck = true
       this.onChange()
-      await new Promise<void>((r) => (this.wake = r))
+      await wait
       this.needsAck = false
     }
   }
@@ -126,8 +135,9 @@ export class ChatSession {
     this.childSec = 0
     this.turnStart = this.deps.now()
     this.deps.startListening()
+    const wait = new Promise<void>((r) => (this.wake = r))
     this.set('child')
-    await new Promise<void>((r) => (this.wake = r))
+    await wait
     return this.deps.stopListening()
   }
 
@@ -137,20 +147,22 @@ export class ChatSession {
     this.needsAck = false
     this.status = 'done'
     this.onChange()
-    await this.persist()
+    if (this.startedAt !== null) await this.persist()
     this.closeResolve()
   }
 
-  private persist(): Promise<void> {
+  private async persist(): Promise<void> {
     const ended = this.status === 'done'
-    return this.deps
-      .save({
+    try {
+      await this.deps.save({
         opener: this.opener,
         turns: this.turns.map((t) => ({ ...t })),
         durationSec: ended ? this.durationSec : this.elapsedSec,
         done: ended && this.childTurns > 0,
       })
-      .catch(() => {})
+    } catch {
+      // 保存失败不影响对话
+    }
   }
 
   private set(s: ChatStatus) {

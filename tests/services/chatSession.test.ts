@@ -5,6 +5,13 @@ import type { ChatData } from '../../src/types'
 
 const OPENER = '如果你是小兔子，你会怎么做？'
 
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
 function setup(o: { replies?: (Reply | null)[]; texts?: string[]; speakOk?: boolean } = {}) {
   let t = 0
   const saved: ChatData[] = []
@@ -156,5 +163,173 @@ describe('ChatSession', () => {
     expect(last.done).toBe(true)
     expect(last.durationSec).toBe(40)
     expect(last.turns.filter((t) => t.role === 'child')).toHaveLength(1)
+  })
+
+  describe('lifecycle and end() races', () => {
+    it('always finishes when a dep throws', async () => {
+      const { s, deps } = setup()
+      deps.transcribe = async () => { throw new Error('boom') }
+      void s.run()
+      await untilChild(s, 0)
+      s.finishTurn()
+      await s.closed
+      expect(s.status).toBe('done')
+    })
+
+    it('end() while transcribe is pending drops the late text', async () => {
+      const { s, deps } = setup()
+      const d = deferred<string>()
+      deps.transcribe = () => d.promise
+      const reply = vi.spyOn(deps, 'reply')
+      void s.run()
+      await untilChild(s, 0)
+      s.finishTurn()
+      await vi.waitFor(() => expect(s.status).toBe('thinking'))
+      s.end()
+      d.resolve('迟到的话')
+      await s.closed
+      expect(s.turns.map((t) => t.role)).toEqual(['teacher'])
+      expect(reply).not.toHaveBeenCalled()
+    })
+
+    it('end() while the child-turn save is pending does not call reply', async () => {
+      const { s, deps } = setup({ texts: ['我喜欢'] })
+      const gate = deferred<void>()
+      const orig = deps.save
+      let n = 0
+      deps.save = async (c) => { if (++n === 1) await gate.promise; return orig(c) }
+      const reply = vi.spyOn(deps, 'reply')
+      void s.run()
+      await untilChild(s, 0)
+      s.finishTurn()
+      await vi.waitFor(() => expect(n).toBe(1))
+      s.end()
+      gate.resolve()
+      await s.closed
+      expect(reply).not.toHaveBeenCalled()
+      expect(s.turns.map((t) => t.role)).toEqual(['teacher', 'child'])
+    })
+
+    it('end() while reply is pending adds no teacher turn and speaks nothing more', async () => {
+      const { s, deps, spoken } = setup({ texts: ['我喜欢'] })
+      const d = deferred<Reply | null>()
+      deps.reply = () => d.promise
+      void s.run()
+      await untilChild(s, 0)
+      s.finishTurn()
+      await vi.waitFor(() => expect(s.childTurns).toBe(1))
+      await vi.waitFor(() => expect(s.status).toBe('thinking'))
+      s.end()
+      d.resolve({ reply: '迟到的回复', end: false })
+      await s.closed
+      expect(s.turns.map((t) => t.role)).toEqual(['teacher', 'child'])
+      expect(spoken).toEqual([OPENER])
+    })
+
+    it('end() while speak is pending never asks for an ack', async () => {
+      const { s, deps } = setup()
+      const d = deferred<boolean>()
+      deps.speak = () => d.promise
+      let ack = false
+      s.onChange = () => { if (s.needsAck) ack = true }
+      void s.run()
+      await vi.waitFor(() => expect(s.status).toBe('teacher'))
+      s.end()
+      d.resolve(false)
+      await s.closed
+      expect(ack).toBe(false)
+      expect(s.needsAck).toBe(false)
+    })
+
+    it('end() while waiting for an ack finishes cleanly', async () => {
+      const { s } = setup({ speakOk: false })
+      void s.run()
+      await vi.waitFor(() => expect(s.needsAck).toBe(true))
+      s.end()
+      await s.closed
+      expect(s.status).toBe('done')
+      expect(s.needsAck).toBe(false)
+    })
+
+    it('end() before run() saves nothing and run() then does nothing', async () => {
+      const { s, saved, spoken } = setup()
+      s.end()
+      await s.closed
+      expect(s.status).toBe('done')
+      await s.run()
+      expect(saved).toHaveLength(0)
+      expect(spoken).toHaveLength(0)
+    })
+
+    it('end() twice gives exactly one final save', async () => {
+      const { s, saved } = setup()
+      void s.run()
+      await untilChild(s, 0)
+      const before = saved.length
+      s.end()
+      s.end()
+      await s.closed
+      expect(saved.length - before).toBe(1)
+      expect(saved.at(-1)!.done).toBe(false)
+    })
+
+    it('run() twice only runs once', async () => {
+      const { s, spoken } = setup()
+      void s.run()
+      void s.run()
+      await untilChild(s, 0)
+      expect(spoken).toEqual([OPENER])
+      s.end()
+      await s.closed
+    })
+
+    it('closed waits for a slow final save', async () => {
+      const { s, deps } = setup()
+      const gate = deferred<void>()
+      void s.run()
+      await untilChild(s, 0)
+      deps.save = () => gate.promise
+      let closed = false
+      void s.closed.then(() => { closed = true })
+      s.end()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(closed).toBe(false)
+      gate.resolve()
+      await s.closed
+      expect(closed).toBe(true)
+    })
+
+    it('ignores finishTurn() outside child and ack() outside needsAck', async () => {
+      const { s, deps } = setup()
+      const d = deferred<boolean>()
+      deps.speak = () => d.promise
+      void s.run()
+      await vi.waitFor(() => expect(s.status).toBe('teacher'))
+      s.finishTurn()
+      expect(s.status).toBe('teacher')
+      d.resolve(true)
+      await untilChild(s, 0)
+      s.ack()
+      expect(s.status).toBe('child')
+      const t = deferred<string>()
+      deps.transcribe = () => t.promise
+      s.finishTurn()
+      await vi.waitFor(() => expect(s.status).toBe('thinking'))
+      s.finishTurn()
+      expect(s.status).toBe('thinking')
+      t.resolve('')
+      s.end()
+      await s.closed
+    })
+
+    it('does not hang when onChange synchronously finishes the turn', async () => {
+      const { s } = setup({ texts: ['a', 'b'] })
+      s.onChange = () => { if (s.status === 'child') s.finishTurn() }
+      const done = s.run()
+      await vi.waitFor(() => expect(s.childTurns).toBeGreaterThanOrEqual(2))
+      s.end()
+      await done
+      await s.closed
+    })
   })
 })
